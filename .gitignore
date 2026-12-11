@@ -1,5 +1,9 @@
+/dist/
+/dfs
+/dfs.exe
+
+# Local build artifacts from the previous Python implementation.
 __pycache__/
 *.py[cod]
 *.egg-info/
-build/
-dist/
+/build/

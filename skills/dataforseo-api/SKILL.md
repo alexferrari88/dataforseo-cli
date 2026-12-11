@@ -2,10 +2,10 @@
 name: dataforseo-api
 description: Query DataForSEO v3 for keyword metrics, SERPs, competitor visibility, backlinks, on-page data, local search, merchant data, and AI visibility through the safety-gated dfs CLI. Use when a task needs paid SEO data or mentions DataForSEO.
 license: MIT
-compatibility: Requires Python 3.10+, the dfs command, network access, and DataForSEO API credentials.
+compatibility: Requires the dfs command, network access, and DataForSEO API credentials.
 metadata:
   author: dataforseo-cli contributors
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
 # DataForSEO API
@@ -154,7 +154,7 @@ dfs account
 When working from a source checkout, also run:
 
 ```bash
-python3 -m unittest discover -s tests -v
+go test ./...
 ```
 
 Do not claim the client is healthy without passing tests and a successful account check. The account check uses the documented free endpoint and makes a real authenticated network request.

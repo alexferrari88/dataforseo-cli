@@ -2,6 +2,7 @@ name: tests
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -9,27 +10,68 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: ${{ matrix.os }} / ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        include:
+          - {runner: ubuntu-24.04, os: linux, arch: amd64}
+          - {runner: ubuntu-24.04-arm, os: linux, arch: arm64}
+          - {runner: macos-15-intel, os: darwin, arch: amd64}
+          - {runner: macos-15, os: darwin, arch: arm64}
+          - {runner: windows-2025, os: windows, arch: amd64}
+          - {runner: windows-11-arm, os: windows, arch: arm64}
+    env:
+      CGO_ENABLED: '0'
+      TARGET_OS: ${{ matrix.os }}
+      TARGET_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          python-version: ${{ matrix.python-version }}
-      - name: Install package
-        run: python -m pip install .
+          go-version: '1.26.x'
+          check-latest: true
+          cache: false
       - name: Run tests
-        run: python -m unittest discover -s tests -v
-      - name: Compile sources
-        run: python -m compileall -q dfs_cli.py tests
-      - name: Check paid-request gate
+        run: go test ./...
+      - name: Build, smoke test and package (Linux and macOS)
+        if: runner.os != 'Windows'
+        shell: bash
         run: |
-          set +e
-          dfs request POST /v3/serp/google/organic/live/advanced >out.txt 2>err.txt
-          status=$?
-          set -e
+          test "$(go env GOOS)" = "$TARGET_OS"
+          test "$(go env GOARCH)" = "$TARGET_ARCH"
+          go build -trimpath -o dist/package/dfs ./cmd/dfs
+          dist/package/dfs --version
+          status=0
+          dist/package/dfs request POST /v3/example 2>dist/refusal.txt || status=$?
           test "$status" -eq 2
-          grep -F "Refusing potentially paid request without --execute" err.txt
+          grep -F 'Refusing potentially paid request without --execute' dist/refusal.txt
+          cp LICENSE dist/package/
+          tar -czf "dist/dfs-${TARGET_OS}-${TARGET_ARCH}.tar.gz" -C dist/package dfs LICENSE
+      - name: Build, smoke test and package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ((go env GOOS) -ne $env:TARGET_OS -or (go env GOARCH) -ne $env:TARGET_ARCH) {
+            throw "Unexpected Go build target"
+          }
+          go build -trimpath -o dist/package/dfs.exe ./cmd/dfs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./dist/package/dfs.exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # PowerShell can turn a native exit code into an error. This one is expected.
+          $PSNativeCommandUseErrorActionPreference = $false
+          $refusal = & ./dist/package/dfs.exe request POST /v3/example 2>&1
+          if ($LASTEXITCODE -ne 2 -or "$refusal" -notlike '*Refusing potentially paid request without --execute*') {
+            throw "Unexpected paid-request gate result: $refusal"
+          }
+          Copy-Item LICENSE dist/package/
+          Compress-Archive -Path dist/package/* -DestinationPath "dist/dfs-$env:TARGET_OS-$env:TARGET_ARCH.zip"
+          exit 0
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        if: github.event_name == 'push'
+        with:
+          name: dfs-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/dfs-${{ matrix.os }}-${{ matrix.arch }}.*
+          if-no-files-found: error
