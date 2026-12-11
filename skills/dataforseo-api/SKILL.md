@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires Python 3.10+, the dfs command, network access, and DataForSEO API credentials.
 metadata:
   author: dataforseo-cli contributors
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # DataForSEO API
@@ -42,11 +42,13 @@ Do not use a paid endpoint for ordinary web facts or when a free authoritative s
 
 ### 2. Select the endpoint from current official documentation
 
-DataForSEO changes over time. Inspect the official v3 documentation before constructing an unfamiliar request:
+DataForSEO changes over time. Inspect the official v3 documentation before constructing an unfamiliar request. Documentation commands require no API credentials:
 
-- API index: https://docs.dataforseo.com/v3/
-- Authentication: https://docs.dataforseo.com/v3/auth/
-- Account data: https://docs.dataforseo.com/v3/appendix/user_data/
+```bash
+dfs docs index --list-sections
+dfs docs index --section 'SERP API'
+dfs docs search serp/google/organic/live/regular
+```
 
 Do not guess endpoint paths, payload fields, pricing, location codes, or task semantics from memory.
 
@@ -94,7 +96,7 @@ dfs request POST /v3/<official-endpoint> \
   --execute
 ```
 
-The response JSON is written to standard output. Provider-reported actual cost is written to standard error.
+The response JSON is written to standard output. Standard error shows the provider-reported cost when available. Choose the default full response when exact values, full fields, or spend reporting matter. Use `--ai` on a supported endpoint when the smaller response is sufficient. An omitted cost is unknown.
 
 After execution:
 
@@ -110,7 +112,7 @@ After execution:
 Some products use `task_post`, `tasks_ready`, and `task_get` instead of one live call.
 
 - Treat `task_post` as potentially billable and require approval.
-- Persist every returned task ID before polling.
+- Persist every returned task ID before polling. Task status `20100` means the submission succeeded. On a mixed batch, save accepted IDs and inspect the failed entries before retrying anything.
 - Poll only the documented readiness or result endpoint.
 - Bound polling attempts and timeout visibly.
 - Never blindly retry a paid `task_post` after a timeout or ambiguous network failure. First inspect ready or task lists or retrieve the retained task ID to avoid duplicate spend.
@@ -121,17 +123,21 @@ Some products use `task_post`, `tasks_ready`, and `task_get` instead of one live
 ```text
 dfs account
 
+dfs docs index [--section NAME | --list-sections]
+dfs docs search PAGE
+
 dfs request GET  /v3/... [--execute]
 dfs request POST /v3/... --data '<json>' --execute
 dfs request POST /v3/... --data-file payload.json --execute
 dfs request POST /v3/... --data-file - --execute
 ```
 
-Only relative `/v3/...` paths are accepted, and HTTP redirects are refused, so API credentials cannot leave the DataForSEO API origin. Except for the account endpoint, `GET` requests also require `--execute` because some DataForSEO GET endpoints may be billable.
+API requests accept relative `/v3/...` paths and support `GET`, `POST`, `PUT`, and `DELETE`. HTTP redirects are refused. Every API request other than the account endpoint requires `--execute`.
 
 ## Failure handling
 
 - Exit code `2` indicates local safety refusal, invalid input, credential failure, HTTP failure, or a DataForSEO API or task error.
+- If a request returns JSON with API or task errors, inspect standard output for cost metadata, accepted task IDs, and partial results.
 - Do not hide empty responses, task failures, rate limits, insufficient balance, or schema failures.
 - Do not fabricate SEO metrics when a call fails.
 - Do not retry paid POST requests automatically.

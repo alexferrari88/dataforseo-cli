@@ -9,12 +9,13 @@ This project is independent and is not affiliated with or endorsed by DataForSEO
 
 ## Features
 
-- Calls any relative DataForSEO v3 endpoint with `GET` or `POST`.
+- Calls any relative DataForSEO v3 endpoint with `GET`, `POST`, `PUT`, or `DELETE`.
+- Browses the current DataForSEO documentation without API credentials.
 - Refuses potentially paid requests unless `--execute` is present.
 - Rejects external URLs and refuses HTTP redirects so credentials cannot leave the DataForSEO API origin.
 - Reads JSON from an argument, a file, or standard input.
 - Validates top-level and task-level API status codes.
-- Prints provider-reported request cost to standard error.
+- Prints provider-reported request cost to standard error when available.
 - Provides a sanitized account summary that excludes the account login.
 - Uses only the Python standard library at runtime.
 - Includes a portable [Agent Skill](skills/dataforseo-api/SKILL.md) for cost-aware use by compatible AI agents.
@@ -80,6 +81,16 @@ dfs --env-file /path/to/credentials.env account
 
 ## Usage
 
+### Browse the API documentation
+
+```bash
+dfs docs index --list-sections
+dfs docs index --section 'AI Optimization API'
+dfs docs search serp/google/organic/live/regular
+```
+
+`dfs docs index` prints the full provider index. `dfs docs search` also accepts official v3 documentation URLs and prints the provider's Markdown, including request examples. When a page's Markdown returns 404, the command prints its browser URL.
+
 ### Free sanitized account summary
 
 ```bash
@@ -105,7 +116,15 @@ dfs request POST /v3/dataforseo_labs/google/keyword_overview/live \
   --execute
 ```
 
-The JSON response is written to standard output. The provider-reported actual cost is written to standard error.
+Standard output contains the JSON response on HTTP success, including partial results or accepted task IDs when a batch returns errors. API or task errors still produce exit code `2`. Task creation (`20100`) counts as a successful submission. Standard error shows the provider-reported cost when available.
+
+### Request a compact AI-optimized response
+
+```bash
+dfs request GET /v3/serp/google/locations --ai --execute
+```
+
+`--ai` adds the `.ai` suffix on endpoints that support [AI-optimized responses](https://docs.dataforseo.com/v3/appendix/ai_optimized_response/). You can also supply a `.ai` path directly. The full response is the default. Use it when you need exact values, the full schema, or reported cost, which may be absent from an AI-optimized response.
 
 ### Read JSON from standard input
 
@@ -124,7 +143,7 @@ The only implicitly allowed endpoint is:
 GET /v3/appendix/user_data
 ```
 
-All other `GET` and `POST` requests require `--execute`, because DataForSEO billing varies by product and endpoint. The CLI deliberately does not hard-code prices or infer whether an unfamiliar endpoint is free. Consult the [current API documentation](https://docs.dataforseo.com/v3/) before each new workflow.
+All other API requests require `--execute`, because DataForSEO billing varies by product and endpoint. The CLI deliberately does not hard-code prices or infer whether an unfamiliar endpoint is free. Consult the [current API documentation](https://docs.dataforseo.com/v3/) before each new workflow.
 
 For task-based APIs, treat `task_post` as potentially billable. Persist task IDs and do not blindly repeat a paid submission after an ambiguous timeout.
 

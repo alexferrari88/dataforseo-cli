@@ -1,8 +1,9 @@
+import io
 import json
-import os
 import tempfile
 import threading
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -226,6 +227,135 @@ class ResponseTests(unittest.TestCase):
         }
 
         self.assertEqual(dfs_cli.total_cost(response), 0.004)
+
+    def test_total_cost_uses_only_complete_cost_metadata(self):
+        self.assertEqual(dfs_cli.total_cost({"tasks": [{"cost": 0}, {"cost": 0.004}]}), 0.004)
+        self.assertIsNone(dfs_cli.total_cost({"tasks": [{"cost": 0.004}, {}]}))
+        self.assertIsNone(dfs_cli.total_cost({"tasks": None}))
+
+
+class RequestCommandTests(unittest.TestCase):
+    def run_request(self, arguments, response):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        wire_response = io.BytesIO(json.dumps(response).encode())
+        with (
+            patch.object(dfs_cli, "load_credentials", return_value=("user", "password")),
+            patch("urllib.request.build_opener") as build_opener,
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            open_request = build_opener.return_value.open
+            open_request.return_value = wire_response
+            status = dfs_cli.main(["request", *arguments, "--execute"])
+            open_request.assert_called_once()
+        return status, json.loads(stdout.getvalue()), stderr.getvalue(), open_request.call_args.args[0]
+
+    def test_task_post_accepts_created_task(self):
+        response = {
+            "status_code": 20000,
+            "cost": 0.002,
+            "tasks_error": 0,
+            "tasks": [{"id": "created-id", "status_code": 20100, "result": None}],
+        }
+        status, output, error, request = self.run_request(
+            ["POST", "/v3/serp/google/organic/task_post", "--data", '[{"keyword":"example"}]'],
+            response,
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(output, response)
+        self.assertIn("$0.002000", error)
+        self.assertTrue(request.full_url.endswith("/task_post"))
+
+    def test_mixed_batch_preserves_accepted_ids_and_cost_with_nonzero_exit(self):
+        response = {
+            "status_code": 20000,
+            "cost": 0.002,
+            "tasks_error": 1,
+            "tasks": [
+                {"id": "created-id", "status_code": 20100},
+                {"id": "failed-id", "status_code": 40501, "status_message": "Invalid field"},
+            ],
+        }
+        status, output, error, _ = self.run_request(
+            ["POST", "/v3/serp/google/organic/task_post"], response
+        )
+        self.assertEqual(status, 2)
+        self.assertEqual(output, response)
+        self.assertIn("$0.002000", error)
+        self.assertIn("40501: Invalid field", error)
+        self.assertNotIn("20100", error)
+
+    def test_optimized_response_preserves_payload_and_reports_missing_cost(self):
+        response = {"id": "task-id", "status_code": 20000, "items": [{"country": "NL"}]}
+        for path in ("locations/?page=2", "locations.ai?page=2"):
+            with self.subTest(path=path):
+                status, output, error, request = self.run_request(
+                    ["GET", f"/v3/serp/google/{path}", "--ai"], response
+                )
+                self.assertEqual(status, 0)
+                self.assertEqual(output, response)
+                self.assertIn("actual cost: unavailable", error)
+                self.assertTrue(request.full_url.endswith("/locations.ai?page=2"))
+
+    def test_optimized_and_new_methods_still_require_execute(self):
+        for method, flags in (("GET", ["--ai"]), ("PuT", []), ("DELETE", [])):
+            with (
+                self.subTest(method=method),
+                patch.object(dfs_cli, "load_credentials") as load_credentials,
+                redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(dfs_cli.main(["request", method, "/v3/example", *flags]), 2)
+                load_credentials.assert_not_called()
+
+    def test_mcp_http_methods_are_forwarded_with_execute(self):
+        for method in ("put", "delete"):
+            with self.subTest(method=method):
+                status, _, _, request = self.run_request(
+                    [method, "/v3/example"], {"status_code": 20000, "cost": 0}
+                )
+                self.assertEqual(status, 0)
+                self.assertEqual(request.get_method(), method.upper())
+
+
+class DocsCommandTests(unittest.TestCase):
+    def test_search_supports_the_introduction_link_from_the_index(self):
+        self.assertEqual(
+            dfs_cli.docs_url("https://docs.dataforseo.com/v3.md"),
+            "https://docs.dataforseo.com/v3.md",
+        )
+
+    def test_index_filters_a_live_section_without_credentials(self):
+        index = "# Index\n## New API\n### Subsection\n- Endpoint\n## Appendix\n- Status\n"
+        stdout = io.StringIO()
+        with (
+            patch.object(dfs_cli, "read_docs", return_value=index) as read_docs,
+            patch.object(dfs_cli, "load_credentials") as load_credentials,
+            redirect_stdout(stdout),
+        ):
+            status = dfs_cli.main(["docs", "index", "--section", "new api"])
+        self.assertEqual(status, 0)
+        self.assertEqual(stdout.getvalue(), "## New API\n### Subsection\n- Endpoint\n")
+        read_docs.assert_called_once_with("https://docs.dataforseo.com/v3/llms.txt/")
+        load_credentials.assert_not_called()
+
+    def test_search_fetches_official_markdown_for_an_official_url(self):
+        stdout = io.StringIO()
+        with (
+            patch.object(dfs_cli, "read_docs", return_value="# API page") as read_docs,
+            redirect_stdout(stdout),
+        ):
+            status = dfs_cli.main(
+                ["docs", "search", "https://docs.dataforseo.com/v3/appendix/errors/?php"]
+            )
+        self.assertEqual(status, 0)
+        self.assertEqual(stdout.getvalue(), "# API page\n")
+        read_docs.assert_called_once_with("https://docs.dataforseo.com/v3/appendix/errors.md/")
+
+    def test_search_rejects_non_docs_urls(self):
+        with patch.object(dfs_cli, "read_docs") as read_docs, redirect_stderr(io.StringIO()):
+            status = dfs_cli.main(["docs", "search", "https://api.dataforseo.com/v3/appendix/errors"])
+        self.assertEqual(status, 2)
+        read_docs.assert_not_called()
 
 
 if __name__ == "__main__":
